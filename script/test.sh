@@ -34,7 +34,7 @@ theme=(Support/MailPlatform.swift Support/MailboxTheme.swift Support/PostmereAcc
 attachment_views=(Support/AttachmentFileType.swift Support/AttachmentIconView.swift)
 editor_sources=("${mail_models[@]}" "${theme[@]}" Support/MailTemplate.swift
                 Support/MarkdownSubstitutions.swift Support/ComposeContinuityCamera.swift
-                Support/ComposeBodyEditor.swift)
+                Support/MailQuotedReply.swift Support/ComposeBodyEditor.swift)
 mac_target=(-target "$(uname -m)-apple-macos27.0")
 
 # Source groups overlap (the platform shim is in several), so list each file once.
