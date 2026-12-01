@@ -298,6 +298,8 @@ impl SubscriptionTransport for HttpSubscriptions {
                     )
                     .await
                 }
+                // Password-based IMAP accounts are polled.
+                Provider::Icloud | Provider::Imap => Err(AppError::unavailable()),
             }
         })
     }
@@ -331,6 +333,7 @@ impl SubscriptionTransport for HttpSubscriptions {
                     };
                     state.http.delete(graph_url(id)?)
                 }
+                Provider::Icloud | Provider::Imap => return Ok(()),
             };
             let (status, _) = response(request_builder.bearer_auth(&*request.access_token)).await?;
             if status.is_success()

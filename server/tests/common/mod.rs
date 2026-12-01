@@ -24,5 +24,6 @@ pub fn config(database_url: String) -> Config {
         ai: None,
         ai_model: "test-disabled".into(),
         decision_adapter: None,
+        allow_private_mail_hosts: false,
     }
 }

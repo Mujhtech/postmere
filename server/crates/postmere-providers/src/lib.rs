@@ -13,6 +13,7 @@ use url::Url;
 use uuid::Uuid;
 use zeroize::{Zeroize, Zeroizing};
 
+pub mod imap;
 mod invitation;
 mod labels;
 pub use invitation::{fetch_calendar_invitation, is_graph_mime_invitation};
@@ -31,6 +32,10 @@ const MAX_RESPONSE: usize = 35 * 1024 * 1024;
 pub enum Provider {
     Gmail,
     Microsoft,
+    /// iCloud Mail over IMAP and SMTP with an app-specific password.
+    Icloud,
+    /// Any other IMAP and SMTP server with a password.
+    Imap,
 }
 
 impl Provider {
@@ -38,6 +43,8 @@ impl Provider {
         match value {
             "gmail" => Ok(Self::Gmail),
             "microsoft" => Ok(Self::Microsoft),
+            "icloud" => Ok(Self::Icloud),
+            "imap" => Ok(Self::Imap),
             _ => Err(AppError::bad_request("Unknown mail provider.")),
         }
     }
@@ -45,7 +52,13 @@ impl Provider {
         match self {
             Self::Gmail => "gmail",
             Self::Microsoft => "microsoft",
+            Self::Icloud => "icloud",
+            Self::Imap => "imap",
         }
+    }
+    /// Signs in with a password over IMAP and SMTP rather than OAuth.
+    pub fn uses_password(self) -> bool {
+        matches!(self, Self::Icloud | Self::Imap)
     }
     fn credentials(self, config: &Config) -> Result<(&str, &str), AppError> {
         match self {
@@ -57,16 +70,20 @@ impl Provider {
                 .microsoft_client_id
                 .as_deref()
                 .zip(config.microsoft_client_secret.as_deref()),
+            Self::Icloud | Self::Imap => None,
         }
         .ok_or_else(AppError::unavailable)
     }
-    fn token_url(self, config: &Config) -> String {
+    fn token_url(self, config: &Config) -> Result<String, AppError> {
         match self {
-            Self::Gmail => "https://oauth2.googleapis.com/token".into(),
-            Self::Microsoft => format!(
+            Self::Gmail => Ok("https://oauth2.googleapis.com/token".into()),
+            Self::Microsoft => Ok(format!(
                 "https://login.microsoftonline.com/{}/oauth2/v2.0/token",
                 config.microsoft_tenant
-            ),
+            )),
+            Self::Icloud | Self::Imap => Err(AppError::bad_request(
+                "This mail provider signs in with a password.",
+            )),
         }
     }
     pub fn redirect_uri(self, config: &Config) -> Result<String, AppError> {
@@ -91,14 +108,19 @@ impl Provider {
         verifier: &str,
         calendar_access: bool,
     ) -> Result<String, AppError> {
-        let (client_id, _) = self.credentials(config)?;
         let base = match self {
             Self::Gmail => "https://accounts.google.com/o/oauth2/v2/auth".into(),
             Self::Microsoft => format!(
                 "https://login.microsoftonline.com/{}/oauth2/v2.0/authorize",
                 config.microsoft_tenant
             ),
+            Self::Icloud | Self::Imap => {
+                return Err(AppError::bad_request(
+                    "This mail provider signs in with a password.",
+                ));
+            }
         };
+        let (client_id, _) = self.credentials(config)?;
         let mut url = Url::parse(&base).map_err(|_| AppError::internal("oauth_authorize_url"))?;
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
         let redirect = self.redirect_uri(config)?;
@@ -113,6 +135,7 @@ impl Provider {
             (Self::Microsoft, true) => {
                 "offline_access User.Read Mail.ReadWrite Mail.Send MailboxSettings.ReadWrite Calendars.ReadWrite"
             }
+            (Self::Icloud | Self::Imap, _) => "",
         };
         url.query_pairs_mut().extend_pairs([
             ("client_id", client_id),
@@ -321,7 +344,7 @@ pub async fn exchange_code(
     let redirect = provider.redirect_uri(&state.config)?;
     let response = state
         .http
-        .post(provider.token_url(&state.config))
+        .post(provider.token_url(&state.config)?)
         .form(&[
             ("grant_type", "authorization_code"),
             ("code", code),
@@ -349,7 +372,7 @@ pub async fn refresh(
     let (client_id, client_secret) = provider.credentials(&state.config)?;
     let response = state
         .http
-        .post(provider.token_url(&state.config))
+        .post(provider.token_url(&state.config)?)
         .form(&[
             ("grant_type", "refresh_token"),
             ("refresh_token", refresh),
@@ -412,6 +435,7 @@ pub fn has_calendar_scope(provider: Provider, credentials: &Credentials) -> bool
             s.eq_ignore_ascii_case("Calendars.ReadWrite")
                 || s.eq_ignore_ascii_case("https://graph.microsoft.com/Calendars.ReadWrite")
         }
+        Provider::Icloud | Provider::Imap => false,
     })
 }
 
@@ -423,6 +447,7 @@ pub async fn identity(
     let url = match provider {
         Provider::Gmail => format!("{GOOGLE_API}profile"),
         Provider::Microsoft => format!("{GRAPH_API}?$select=mail,userPrincipalName,displayName"),
+        Provider::Icloud | Provider::Imap => return Err(ProviderError::Rejected),
     };
     let value = request_json(state.http.get(url).bearer_auth(token)).await?;
     let email = match provider {
@@ -431,6 +456,7 @@ pub async fn identity(
             .get("mail")
             .and_then(Value::as_str)
             .or_else(|| value.get("userPrincipalName").and_then(Value::as_str)),
+        Provider::Icloud | Provider::Imap => None,
     }
     .filter(|s| valid_email(s))
     .ok_or(ProviderError::InvalidResponse)?
@@ -457,6 +483,9 @@ pub async fn fetch_page(
     let mut url = Url::parse(match provider {
         Provider::Gmail => GOOGLE_API,
         Provider::Microsoft => GRAPH_API,
+        Provider::Icloud | Provider::Imap => {
+            return imap::fetch_page(state, account, token, query, cursor, limit).await;
+        }
     })
     .map_err(|_| ProviderError::InvalidResponse)?
     .join("messages")
@@ -494,6 +523,7 @@ pub async fn fetch_page(
                 }
             }
         }
+        Provider::Icloud | Provider::Imap => return Err(ProviderError::Rejected),
     }
     let request = state.http.get(url).bearer_auth(token);
     let value = request_json(if provider == Provider::Microsoft {
@@ -598,6 +628,7 @@ fn message_url(provider: Provider, id: &str, suffix: Option<&str>) -> Result<Url
     let mut url = Url::parse(match provider {
         Provider::Gmail => GOOGLE_API,
         Provider::Microsoft => GRAPH_API,
+        Provider::Icloud | Provider::Imap => return Err(ProviderError::Rejected),
     })
     .map_err(|_| ProviderError::InvalidResponse)?;
     {
@@ -619,6 +650,9 @@ pub async fn fetch_message(
     token: &str,
     id: &str,
 ) -> Result<Message, ProviderError> {
+    if provider.uses_password() {
+        return imap::fetch_message(state, account, token, id).await;
+    }
     let mut url = message_url(provider, id, None)?;
     if provider == Provider::Gmail {
         url.query_pairs_mut().append_pair("format", "full");
@@ -635,6 +669,7 @@ pub async fn fetch_message(
     match provider {
         Provider::Gmail => normalize_gmail(account, &value),
         Provider::Microsoft => normalize_graph(account, &value),
+        Provider::Icloud | Provider::Imap => Err(ProviderError::Rejected),
     }
 }
 
@@ -647,6 +682,9 @@ pub async fn fetch_raw_message(
     id: &str,
 ) -> Result<Zeroizing<Vec<u8>>, ProviderError> {
     const RAW_LIMIT: usize = 8 * 1024 * 1024;
+    if provider.uses_password() {
+        return imap::fetch_raw_message(state, token, id).await;
+    }
     let mut url = message_url(
         provider,
         id,
@@ -702,6 +740,9 @@ pub async fn fetch_attachment(
     message: &str,
     attachment: &str,
 ) -> Result<Vec<u8>, ProviderError> {
+    if provider.uses_password() {
+        return imap::fetch_attachment(state, token, message, attachment).await;
+    }
     let mut url = message_url(provider, message, Some("attachments"))?;
     url.path_segments_mut()
         .map_err(|_| ProviderError::InvalidResponse)?
@@ -784,6 +825,9 @@ pub async fn mutate(
     id: &str,
     mutation: &Mutation,
 ) -> Result<Option<String>, ProviderError> {
+    if provider.uses_password() {
+        return imap::mutate(state, token, id, mutation).await;
+    }
     let destination = mutation
         .mailbox
         .as_deref()
@@ -865,6 +909,9 @@ pub async fn send(
                 .bearer_auth(token)
                 .header(reqwest::header::CONTENT_TYPE, "text/plain")
                 .body(STANDARD.encode(build_mime(from, outgoing)?))
+        }
+        Provider::Icloud | Provider::Imap => {
+            return imap::send(state, token, from, outgoing).await;
         }
     };
     let response = request.send().await.map_err(|_| ProviderError::Ambiguous)?;
@@ -1633,6 +1680,12 @@ pub struct SyncCheckpoint {
     /// When the Gmail label names used by search were last fetched.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub label_names_refreshed_at: Option<DateTime<Utc>>,
+    /// Per-folder UID progress for IMAP accounts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub imap: Option<imap::ImapSyncState>,
+    /// Cached IMAP messages confirmed to still exist during this batch.
+    #[serde(skip)]
+    pub verified_ids: Vec<String>,
     /// A label catalog fetched with this batch, stored with it and never persisted.
     #[serde(skip)]
     pub label_catalog: Option<Vec<MailLabel>>,
@@ -1692,6 +1745,9 @@ pub async fn sync_batch(
     limit: usize,
 ) -> Result<SyncBatch, ProviderError> {
     let limit = limit.clamp(1, 25);
+    if provider.uses_password() {
+        return imap::sync_batch(state, account, token, checkpoint, limit).await;
+    }
     if provider == Provider::Microsoft {
         if checkpoint.scan_started_at.is_none() {
             checkpoint.scan_started_at = Some(Utc::now())

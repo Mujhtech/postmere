@@ -956,3 +956,154 @@ async fn many_provider_accounts_remain_independent_through_reconnect_disconnect_
         .await
         .unwrap();
 }
+
+/// Accepts one password and rejects every other sign-in, recording the
+/// IMAP user names tried. No mail server is contacted.
+struct FixtureVerifier {
+    tried: Mutex<Vec<String>>,
+}
+impl mail::PasswordVerifier for FixtureVerifier {
+    fn verify<'a>(
+        &'a self,
+        _: &'a AppState,
+        server: &'a postmere_providers::imap::MailServer,
+    ) -> mail::PasswordFuture<'a> {
+        Box::pin(async move {
+            self.tried
+                .lock()
+                .unwrap()
+                .push(server.imap_username.clone());
+            if server.password == "good-app-password" && !server.imap_username.contains('@') {
+                Ok(())
+            } else {
+                Err(postmere_providers::ProviderError::Unauthorized)
+            }
+        })
+    }
+}
+
+#[tokio::test]
+async fn password_accounts_verify_before_saving_and_reconnect_in_place() {
+    let url = std::env::var("POSTMERE_TEST_DATABASE_URL")
+        .expect("Set the isolated non-bypass PostgreSQL test database URL");
+    let pool = db::connect(&url).await.unwrap();
+    db::migrate(&pool).await.unwrap();
+    let state = AppState::new(pool.clone(), common::config(url))
+        .await
+        .unwrap();
+    let app = application(state.clone(), mail::router());
+    let workspace = Uuid::new_v4();
+    let hash = hash_password(Zeroizing::new("multiple accounts fixture password".into()))
+        .await
+        .unwrap();
+    let (_, email) = member(&pool, workspace, &hash).await;
+    let session = login(&app, workspace, &email).await;
+    let auth = state.auth.authenticate(&session.token).await.unwrap();
+    let verifier = FixtureVerifier {
+        tried: Mutex::new(vec![]),
+    };
+    let input = |password: &str| -> mail::PasswordConnection {
+        serde_json::from_value(json!({
+            "provider": "icloud", "email": "Someone@iCloud.com",
+            "password": password, "display_name": "Personal"
+        }))
+        .unwrap()
+    };
+
+    let rejected = mail::connect_password_account(&state, &auth, input("wrong"), &verifier).await;
+    let error = rejected.err().expect("a rejected password saves nothing");
+    assert_eq!(error.code, "mail_sign_in_failed");
+    assert!(error.message.contains("app-specific password"));
+    let (_, listed) = request(
+        &app,
+        "GET",
+        "/v1/mail/accounts",
+        &session.token,
+        Value::Null,
+    )
+    .await;
+    assert_eq!(listed.as_array().unwrap().len(), 0);
+
+    // iCloud tries the full address, then the address name for its own domains.
+    let account =
+        mail::connect_password_account(&state, &auth, input("good-app-password"), &verifier)
+            .await
+            .unwrap();
+    assert_eq!(
+        verifier.tried.lock().unwrap().split_off(2),
+        ["someone@icloud.com", "someone"]
+    );
+    assert_eq!(
+        (
+            account.provider.as_str(),
+            account.email.as_str(),
+            account.name.as_deref()
+        ),
+        ("icloud", "someone@icloud.com", Some("Personal"))
+    );
+    assert!(account.capabilities.is_empty());
+    let sealed = credential_bytes(&state, &auth, account.id).await;
+    assert!(
+        !sealed.windows(17).any(|w| w == b"good-app-password"),
+        "the password is stored sealed"
+    );
+
+    // No push subscription is scheduled; the account is polled.
+    let webhooks: i64 = {
+        let mut tx = auth.begin(&state.pool).await.unwrap();
+        sqlx::query_scalar("SELECT count(*) FROM provider_webhooks WHERE account_id=$1")
+            .bind(account.id)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap()
+    };
+    assert_eq!(webhooks, 0);
+    let wakeups: i64 = {
+        let mut tx = auth.begin(&state.pool).await.unwrap();
+        sqlx::query_scalar("SELECT count(*) FROM mail_sync_wakeups WHERE account_id=$1")
+            .bind(account.id)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap()
+    };
+    assert_eq!(wakeups, 1);
+
+    // A session opens without trying to refresh the never-expiring password.
+    let opened = mail::account_session(&state, &auth, account.id)
+        .await
+        .unwrap();
+    let server =
+        postmere_providers::imap::MailServer::from_token(&opened.credentials.access_token).unwrap();
+    assert_eq!(
+        (server.imap_host.as_str(), server.smtp_username.as_str()),
+        ("imap.mail.me.com", "someone@icloud.com")
+    );
+
+    // Reconnecting the same address keeps the account and its cached mail.
+    let again =
+        mail::connect_password_account(&state, &auth, input("good-app-password"), &verifier)
+            .await
+            .unwrap();
+    assert_eq!(again.id, account.id);
+
+    // OAuth providers cannot use this path, and other servers need hosts.
+    let oauth: mail::PasswordConnection =
+        serde_json::from_value(json!({"provider":"gmail","email":"me@example.com","password":"x"}))
+            .unwrap();
+    assert!(
+        mail::connect_password_account(&state, &auth, oauth, &verifier)
+            .await
+            .is_err()
+    );
+    let hostless: mail::PasswordConnection =
+        serde_json::from_value(json!({"provider":"imap","email":"me@example.com","password":"x"}))
+            .unwrap();
+    assert_eq!(
+        mail::connect_password_account(&state, &auth, hostless, &verifier)
+            .await
+            .err()
+            .unwrap()
+            .status,
+        StatusCode::BAD_REQUEST
+    );
+}

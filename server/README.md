@@ -28,6 +28,7 @@ Provide secrets through your deployment secret manager; do not commit them:
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional Google OAuth web application credentials. |
 | `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` | Optional Microsoft confidential web application credentials. |
 | `MICROSOFT_TENANT` | Microsoft tenant ID/domain; default `common`. |
+| `POSTMERE_ALLOW_PRIVATE_MAIL_HOSTS` | `true` lets iCloud/IMAP accounts use mail servers on private or loopback addresses. Off by default so account settings cannot reach the server's own network. |
 | `POSTMERE_GMAIL_PUBSUB_TOPIC`, `POSTMERE_GMAIL_PUBSUB_SUBSCRIPTION`, `POSTMERE_GMAIL_PUSH_AUDIENCE`, `POSTMERE_GMAIL_PUSH_SERVICE_ACCOUNT` | Optional Gmail authenticated Pub/Sub delivery; configure all four together. |
 | `POSTMERE_MICROSOFT_WEBHOOKS` | Set `true` to maintain Microsoft mail subscriptions. Requires public HTTPS. |
 | `OPENAI_API_KEY`, `POSTMERE_AI_MODEL` | Optional AI provider configuration; user opt-in is separate. |
@@ -499,6 +500,35 @@ Disconnect
 with `DELETE /v1/mail/accounts/{id}`; this disables the account, cancels pending
 sends, stops synchronization, and disables calendar sharing. It does not erase
 cached mail or claim to revoke consent at the provider.
+
+## iCloud and other IMAP accounts
+
+iCloud Mail and any other IMAP/SMTP server connect with a password instead of
+OAuth, so they need no server configuration. The desktop sends authenticated
+`POST /v1/mail/accounts/password` with
+`{provider:"icloud"|"imap",email,password,username?,imap_host?,imap_port?,smtp_host?,smtp_port?,smtp_security?:"starttls"|"tls",display_name?}`
+and receives the new account. iCloud uses `imap.mail.me.com:993` and
+`smtp.mail.me.com:587` and requires an app-specific password; on Apple's own
+domains it also tries the address name as the IMAP user. Other servers need
+both host names; ports default to 993 and 587.
+
+Both sign-ins are checked before anything is saved, one attempt at a time per
+user. IMAP always uses implicit TLS and SMTP uses implicit TLS or a required
+STARTTLS upgrade, with certificates verified against bundled web roots;
+plaintext is never attempted. Host names resolving to private, loopback,
+link-local or shared addresses are rejected unless
+`POSTMERE_ALLOW_PRIVATE_MAIL_HOSTS=true`. The password is stored only inside
+the account's sealed credentials. A password the server later rejects marks
+the account `reconnect_required` instead of retrying.
+
+These accounts are polled, without push subscriptions. Inbox, Sent, Archive,
+Junk and Trash map to IMAP folders by special-use attribute, then by common
+name. Each batch signs in once: new mail in every folder first, then flag
+changes and deletions among the newest 300 messages per folder, then older mail
+newest first. Message IDs are `UIDVALIDITY:UID:folder`; moves report the new
+ID. Messages over 25 MB are cached from their headers. Sending uses SMTP and
+then saves a copy in Sent unless the server already filed one. Labels,
+categories and calendar features are unavailable for these accounts.
 
 ## Mail synchronization, search and attachments
 

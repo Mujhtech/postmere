@@ -451,6 +451,7 @@ fn event_interval(
             start: graph_time(start)?,
             end: graph_time(end)?,
         },
+        Provider::Icloud | Provider::Imap => return Err(CalendarError::Rejected),
     };
     if range.end <= range.start {
         return Err(CalendarError::InvalidResponse);
@@ -590,6 +591,7 @@ async fn busy(
                     || event["showAs"] == "free"
                     || event["responseStatus"]["response"] == "declined"
             }
+            Provider::Icloud | Provider::Imap => return Err(CalendarError::Rejected),
         };
         if free {
             continue;
@@ -623,6 +625,7 @@ async fn create(
         Provider::Microsoft => {
             json!({"transactionId":event.id,"singleValueExtendedProperties":[{"id":BOOKING_PROPERTY,"value":event.id.to_string()}],"subject":event.title,"body":{"contentType":"text","content":event.description},"start":{"dateTime":event.interval.start.format("%Y-%m-%dT%H:%M:%S").to_string(),"timeZone":"UTC"},"end":{"dateTime":event.interval.end.format("%Y-%m-%dT%H:%M:%S").to_string(),"timeZone":"UTC"},"attendees":[{"emailAddress":{"address":event.guest_email,"name":event.guest_name},"type":"required"}],"showAs":"busy","sensitivity":"private","allowNewTimeProposals":false})
         }
+        Provider::Icloud | Provider::Imap => return Err(CalendarError::Rejected),
     };
     let value = request(
         state
@@ -984,6 +987,7 @@ pub async fn respond(
             )
             .await?;
         }
+        Provider::Icloud | Provider::Imap => return Err(CalendarError::Rejected.into()),
     }
     Ok(())
 }

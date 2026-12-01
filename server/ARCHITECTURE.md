@@ -12,7 +12,7 @@ The table lists every direct workspace dependency. Dependency names omit the
 | Crate | Responsibility | Direct workspace dependencies |
 | --- | --- | --- |
 | `postmere-core` | Authentication, configuration, credential encryption, errors, scoped database access, generic tokens, and `AppState` | None |
-| `postmere-providers` | Google/Microsoft mail adapters, OAuth, normalized mail types, MIME, and provider validation | core |
+| `postmere-providers` | Google/Microsoft mail adapters, OAuth, password-based IMAP/SMTP for iCloud and other servers, normalized mail types, MIME, and provider validation | core |
 | `postmere-tracking` | Opt-in open/link instrumentation, public tracking endpoints, and activity queries | core, providers |
 | `postmere-mail` | Account ownership, OAuth orchestration, cached mail, synchronization, and durable delivery | core, providers, tracking |
 | `postmere-calendar` | Booking links/reservations, free/busy sharing, invitations, calendar adapters, and booking assets | core, providers, mail |

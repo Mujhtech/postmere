@@ -206,12 +206,18 @@ async fn label_session(
     connected.ok_or_else(AppError::not_found)?;
     auth.authorize_in_transaction(&mut tx).await?;
     let kind = Provider::parse(&session.account.provider)?;
+    if kind.uses_password() {
+        return Err(AppError::bad_request(
+            "IMAP accounts use folders instead of labels.",
+        ));
+    }
     if !provider::has_label_scope(kind, &session.credentials) {
         let message = match kind {
             Provider::Gmail => "Reconnect this Google account in Settings to manage Gmail labels.",
             Provider::Microsoft => {
                 "Reconnect this Microsoft account in Settings to manage Outlook categories."
             }
+            Provider::Icloud | Provider::Imap => "",
         };
         return Err(AppError {
             retry_after_seconds: None,

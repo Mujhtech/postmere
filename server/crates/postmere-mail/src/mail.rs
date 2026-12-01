@@ -38,6 +38,7 @@ pub fn router() -> Router<AppState> {
             "/v1/mail/accounts/{id}",
             axum::routing::delete(disconnect).patch(rename_account),
         )
+        .route("/v1/mail/accounts/password", post(connect_with_password))
         .route("/v1/mail/oauth/{provider}/start", post(oauth_start))
         .route("/v1/mail/oauth/{provider}/callback", get(oauth_callback))
         .route("/v1/mail/oauth/connections/{id}", get(oauth_status))
@@ -316,7 +317,9 @@ async fn scoped_account_session(
     let bytes = state.crypto.open(workspace, id, &encrypted)?;
     let mut credentials: Credentials = serde_json::from_slice(&bytes)
         .map_err(|_| AppError::internal("invalid_provider_credentials"))?;
-    if credentials.expires_at < Utc::now() + Duration::seconds(90) {
+    if credentials.expires_at < Utc::now() + Duration::seconds(90)
+        && !Provider::parse(&account.provider)?.uses_password()
+    {
         match provider::refresh(state, Provider::parse(&account.provider)?, &credentials).await {
             Ok(updated) => {
                 credentials = updated;
@@ -490,25 +493,8 @@ pub async fn complete_oauth_with(
         identity.email=identity.email.to_lowercase();
         if !provider::valid_email(&identity.email){return Err(AppError::bad_request("The provider returned an invalid account identity."))}
         let mut tx=db::scoped_transaction(&state.pool,workspace,user).await?;
-        if !active_membership(&mut tx,workspace,user).await?{return Err(AppError::forbidden())}
-        // Row locks cannot serialize the first insert when no account exists.
-        // Keep simultaneous callbacks for one scoped provider identity on the
-        // same stable account ID without blocking other connected accounts.
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
-            .bind(format!("mail-account:{workspace}:{user}:{}:{}",provider.as_str(),identity.email))
-            .execute(&mut *tx).await?;
-        let existing:Option<Uuid>=sqlx::query_scalar("SELECT id FROM provider_accounts WHERE provider=$1 AND email=$2 FOR UPDATE").bind(provider.as_str()).bind(&identity.email).fetch_optional(&mut *tx).await?;
-        // Authorization may change while either identity or account locks wait.
-        // Hold the current membership through commit so revocation cannot race
-        // the final credential installation.
-        let active:Option<Uuid>=sqlx::query_scalar("SELECT m.user_id FROM memberships m JOIN users u ON u.id=m.user_id JOIN workspaces w ON w.id=m.workspace_id WHERE m.workspace_id=$1 AND m.user_id=$2 AND m.revoked_at IS NULL AND u.disabled_at IS NULL AND w.disabled_at IS NULL FOR SHARE OF m,u,w").bind(workspace).bind(user).fetch_optional(&mut *tx).await?;
-        if active.is_none(){return Err(AppError::forbidden())}
-        let account_id=existing.unwrap_or_else(Uuid::new_v4);
-        let encoded=Zeroizing::new(serde_json::to_vec(&credentials).map_err(|_|AppError::internal("provider_credentials_encode"))?);
-        let sealed=state.crypto.seal(workspace,account_id,&encoded)?;
-        sqlx::query("INSERT INTO provider_accounts(id,workspace_id,user_id,provider,email,encrypted_credentials,display_name,status,capabilities) VALUES($1,$2,$3,$4,$5,$6,$7,'connected',$8) ON CONFLICT(id) DO UPDATE SET encrypted_credentials=excluded.encrypted_credentials,display_name=excluded.display_name,status='connected',disabled_at=NULL,capabilities=excluded.capabilities,updated_at=now()").bind(account_id).bind(workspace).bind(user).bind(provider.as_str()).bind(identity.email).bind(sealed).bind(identity.display_name).bind(capabilities).execute(&mut *tx).await?;
+        let account_id=install_account(state,&mut tx,workspace,user,provider,&identity,&credentials,capabilities).await?;
         sqlx::query("UPDATE mail_oauth_connections SET status='connected',account_id=$2,encrypted_verifier=''::bytea WHERE id=$1").bind(id).bind(account_id).execute(&mut *tx).await?;
-        crate::mail_sync::schedule_account(&mut tx,workspace,user,account_id).await?;
         tx.commit().await?;Ok::<(),AppError>(())
     }.await;
     if result.is_err() {
@@ -522,6 +508,232 @@ pub async fn complete_oauth_with(
     Ok(Html(
         "<!doctype html><title>Postmere</title><p>Your mail account is connected. You can close this window and return to Postmere.</p>",
     ))
+}
+
+/// Save verified credentials for a provider identity and schedule its first
+/// sync. Reconnecting the same identity keeps its account ID and cached mail.
+/// The caller commits the transaction.
+#[allow(clippy::too_many_arguments)]
+async fn install_account(
+    state: &AppState,
+    tx: &mut Transaction<'_, Postgres>,
+    workspace: Uuid,
+    user: Uuid,
+    provider: Provider,
+    identity: &Identity,
+    credentials: &Credentials,
+    capabilities: Vec<String>,
+) -> Result<Uuid, AppError> {
+    if !active_membership(tx, workspace, user).await? {
+        return Err(AppError::forbidden());
+    }
+    // Row locks cannot serialize the first insert when no account exists.
+    // Keep simultaneous callbacks for one scoped provider identity on the
+    // same stable account ID without blocking other connected accounts.
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
+        .bind(format!(
+            "mail-account:{workspace}:{user}:{}:{}",
+            provider.as_str(),
+            identity.email
+        ))
+        .execute(&mut **tx)
+        .await?;
+    let existing: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM provider_accounts WHERE provider=$1 AND email=$2 FOR UPDATE",
+    )
+    .bind(provider.as_str())
+    .bind(&identity.email)
+    .fetch_optional(&mut **tx)
+    .await?;
+    // Authorization may change while either identity or account locks wait.
+    // Hold the current membership through commit so revocation cannot race
+    // the final credential installation.
+    let active:Option<Uuid>=sqlx::query_scalar("SELECT m.user_id FROM memberships m JOIN users u ON u.id=m.user_id JOIN workspaces w ON w.id=m.workspace_id WHERE m.workspace_id=$1 AND m.user_id=$2 AND m.revoked_at IS NULL AND u.disabled_at IS NULL AND w.disabled_at IS NULL FOR SHARE OF m,u,w").bind(workspace).bind(user).fetch_optional(&mut **tx).await?;
+    if active.is_none() {
+        return Err(AppError::forbidden());
+    }
+    let account_id = existing.unwrap_or_else(Uuid::new_v4);
+    let encoded = Zeroizing::new(
+        serde_json::to_vec(credentials)
+            .map_err(|_| AppError::internal("provider_credentials_encode"))?,
+    );
+    let sealed = state.crypto.seal(workspace, account_id, &encoded)?;
+    sqlx::query("INSERT INTO provider_accounts(id,workspace_id,user_id,provider,email,encrypted_credentials,display_name,status,capabilities) VALUES($1,$2,$3,$4,$5,$6,$7,'connected',$8) ON CONFLICT(id) DO UPDATE SET encrypted_credentials=excluded.encrypted_credentials,display_name=excluded.display_name,status='connected',disabled_at=NULL,capabilities=excluded.capabilities,updated_at=now()").bind(account_id).bind(workspace).bind(user).bind(provider.as_str()).bind(&identity.email).bind(sealed).bind(&identity.display_name).bind(capabilities).execute(&mut **tx).await?;
+    crate::mail_sync::schedule_account(tx, workspace, user, account_id).await?;
+    Ok(account_id)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PasswordConnection {
+    pub provider: String,
+    pub display_name: Option<String>,
+    pub email: String,
+    pub password: String,
+    pub username: Option<String>,
+    pub imap_host: Option<String>,
+    pub imap_port: Option<u16>,
+    pub smtp_host: Option<String>,
+    pub smtp_port: Option<u16>,
+    pub smtp_security: Option<provider::imap::SmtpSecurity>,
+}
+
+pub type PasswordFuture<'a> =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), ProviderError>> + Send + 'a>>;
+/// Only the IMAP and SMTP sign-in check is substituted in fixtures.
+pub trait PasswordVerifier: Send + Sync {
+    fn verify<'a>(
+        &'a self,
+        state: &'a AppState,
+        server: &'a provider::imap::MailServer,
+    ) -> PasswordFuture<'a>;
+}
+struct LiveVerifier;
+impl PasswordVerifier for LiveVerifier {
+    fn verify<'a>(
+        &'a self,
+        state: &'a AppState,
+        server: &'a provider::imap::MailServer,
+    ) -> PasswordFuture<'a> {
+        Box::pin(provider::imap::verify(state, server))
+    }
+}
+
+async fn connect_with_password(
+    State(state): State<AppState>,
+    auth: AuthContext,
+    Json(input): Json<PasswordConnection>,
+) -> Result<Json<Account>, AppError> {
+    Ok(Json(
+        connect_password_account(&state, &auth, input, &LiveVerifier).await?,
+    ))
+}
+
+/// Connect iCloud or another IMAP server. Both sign-ins are checked before
+/// anything is saved. Assistants cannot add accounts.
+pub async fn connect_password_account(
+    state: &AppState,
+    auth: &AuthContext,
+    input: PasswordConnection,
+    verifier: &impl PasswordVerifier,
+) -> Result<Account, AppError> {
+    if auth.assistant {
+        return Err(AppError::forbidden());
+    }
+    let provider = Provider::parse(&input.provider)?;
+    if !provider.uses_password() {
+        return Err(AppError::bad_request(
+            "Connect this provider in your browser instead.",
+        ));
+    }
+    let display_name = account_name(input.display_name)?;
+    let sign_in = provider::imap::PasswordSignIn {
+        email: input.email,
+        password: input.password,
+        username: input.username,
+        imap_host: input.imap_host,
+        imap_port: input.imap_port,
+        smtp_host: input.smtp_host,
+        smtp_port: input.smtp_port,
+        smtp_security: input.smtp_security,
+    };
+    let candidates = provider::imap::sign_in_candidates(provider, &sign_in).map_err(|_| {
+        AppError::bad_request("Check the email address, password, and server names.")
+    })?;
+    let email = sign_in.email.trim().to_lowercase();
+    // One sign-in check at a time for each person. This bounds password
+    // attempts relayed to mail servers without limiting connected accounts.
+    let mut lock = auth.begin_authorized(&state.pool).await?;
+    let idle: bool = sqlx::query_scalar("SELECT pg_try_advisory_xact_lock(hashtextextended($1,0))")
+        .bind(format!(
+            "mail-password:{}:{}",
+            auth.workspace_id, auth.user_id
+        ))
+        .fetch_one(&mut *lock)
+        .await?;
+    if !idle {
+        return Err(AppError::rate_limited());
+    }
+    let mut verified = None;
+    let mut failure = ProviderError::Unauthorized;
+    for server in candidates {
+        match verifier.verify(state, &server).await {
+            Ok(()) => {
+                verified = Some(server);
+                break;
+            }
+            Err(ProviderError::Unauthorized) => {}
+            Err(error) => {
+                failure = error;
+                break;
+            }
+        }
+    }
+    let Some(server) = verified else {
+        lock.rollback().await?;
+        return Err(match failure {
+            ProviderError::Unauthorized => AppError::new(
+                reqwest::StatusCode::UNAUTHORIZED,
+                "mail_sign_in_failed",
+                if provider == Provider::Icloud {
+                    "iCloud didn't accept that email and password. Use an app-specific password from account.apple.com."
+                } else {
+                    "The mail server didn't accept that user name and password."
+                },
+            ),
+            ProviderError::Rejected => AppError::bad_request(
+                "That server can't be used. Check the server names and ports.",
+            ),
+            _ => AppError::new(
+                reqwest::StatusCode::BAD_GATEWAY,
+                "mail_server_unreachable",
+                "Couldn't reach the mail server over a secure connection. Check the server names and ports.",
+            ),
+        });
+    };
+    lock.commit().await?;
+    let credentials = Credentials {
+        access_token: server.to_token().map_err(AppError::from)?.to_string(),
+        refresh_token: None,
+        // Passwords do not expire on a schedule; a rejected sign-in marks
+        // the account for reconnection instead.
+        expires_at: DateTime::<Utc>::from_naive_utc_and_offset(
+            chrono::NaiveDate::from_ymd_opt(9999, 12, 31)
+                .and_then(|d| d.and_hms_opt(0, 0, 0))
+                .ok_or_else(|| AppError::internal("password_expiry"))?,
+            Utc,
+        ),
+        scopes: Vec::new(),
+    };
+    let identity = Identity {
+        email,
+        display_name: None,
+    };
+    let mut tx = db::scoped_transaction(&state.pool, auth.workspace_id, auth.user_id).await?;
+    let id = install_account(
+        state,
+        &mut tx,
+        auth.workspace_id,
+        auth.user_id,
+        provider,
+        &identity,
+        &credentials,
+        Vec::new(),
+    )
+    .await?;
+    if display_name.is_some() {
+        sqlx::query("UPDATE provider_accounts SET name=$2 WHERE id=$1")
+            .bind(id)
+            .bind(&display_name)
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
+    list_accounts(state, auth)
+        .await?
+        .into_iter()
+        .find(|account| account.id == id)
+        .ok_or_else(AppError::not_found)
 }
 
 async fn oauth_status(
@@ -642,6 +854,9 @@ pub(crate) async fn classify_mailboxes(
     messages: &mut [Message],
     cached_junk_label: Option<&str>,
 ) -> Result<Option<String>, AppError> {
+    if Provider::parse(&session.account.provider)?.uses_password() {
+        return Ok(None);
+    }
     if session.account.provider != "microsoft" {
         return Ok(Some("SPAM".into()));
     }
@@ -1797,6 +2012,29 @@ mod account_name_tests {
                 .unwrap()
                 .map(|n| n.chars().count()),
             Some(64)
+        );
+    }
+}
+
+#[cfg(test)]
+mod password_connection_tests {
+    use super::PasswordConnection;
+
+    #[test]
+    fn sign_in_fields_parse_and_unknown_fields_are_rejected() {
+        let input: PasswordConnection = serde_json::from_value(serde_json::json!({
+            "provider": "imap", "display_name": "Home", "email": "me@example.com",
+            "password": "secret", "imap_host": "imap.example.com", "imap_port": 993,
+            "smtp_host": "smtp.example.com", "smtp_port": 465, "smtp_security": "tls"
+        }))
+        .unwrap();
+        assert_eq!(input.provider, "imap");
+        assert_eq!(input.imap_host.as_deref(), Some("imap.example.com"));
+        assert!(
+            serde_json::from_value::<PasswordConnection>(serde_json::json!({
+                "provider": "icloud", "email": "me@icloud.com", "password": "x", "smtp_relay": "y"
+            }))
+            .is_err()
         );
     }
 }

@@ -29,6 +29,8 @@ pub fn has_label_scope(provider: Provider, credentials: &Credentials) -> bool {
             s.eq_ignore_ascii_case("MailboxSettings.ReadWrite")
                 || s.eq_ignore_ascii_case("https://graph.microsoft.com/MailboxSettings.ReadWrite")
         }),
+        // IMAP folders are mailboxes, not labels.
+        Provider::Icloud | Provider::Imap => false,
     }
 }
 
@@ -36,6 +38,7 @@ fn catalog_url(provider: Provider, id: Option<&str>) -> Result<Url, ProviderErro
     let (base, path) = match provider {
         Provider::Gmail => (GOOGLE_API, "labels"),
         Provider::Microsoft => (GRAPH_API, "outlook/masterCategories"),
+        Provider::Icloud | Provider::Imap => return Err(ProviderError::Rejected),
     };
     let mut url = Url::parse(base)
         .and_then(|base| base.join(path))
@@ -133,6 +136,7 @@ pub async fn create_label(
     let body = match provider {
         Provider::Gmail => json!({"name":name}),
         Provider::Microsoft => json!({"displayName":name, "color":"none"}),
+        Provider::Icloud | Provider::Imap => return Err(ProviderError::Rejected),
     };
     let response = state
         .http
@@ -178,6 +182,7 @@ async fn message_membership_resource(
                 .get(url)
                 .header("Prefer", "IdType=\"ImmutableId\"")
         }
+        Provider::Icloud | Provider::Imap => return Err(ProviderError::Rejected),
     };
     request_json(request.bearer_auth(token)).await
 }

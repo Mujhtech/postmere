@@ -56,7 +56,25 @@ impl SyncTransport for HttpSync {
             if provider == Provider::Gmail && !batch.has_more && verify_ids.is_empty() {
                 batch.checkpoint.gmail_reconcile_before = None;
             }
-            let verification_limit = if batch.has_more {
+            // IMAP checks the whole set in one sign-in rather than one each.
+            if provider.uses_password() && !batch.has_more && !verify_ids.is_empty() {
+                match provider::imap::check_existing(
+                    state,
+                    &session.credentials.access_token,
+                    verify_ids,
+                )
+                .await
+                {
+                    Ok((present, missing)) => {
+                        batch.deleted_ids.extend(missing);
+                        batch.checkpoint.verified_ids = present;
+                    }
+                    Err(error) => {
+                        tracing::warn!(event = "mail_sync_verify", reason = ?error, "cached message verification deferred");
+                    }
+                }
+            }
+            let verification_limit = if batch.has_more || provider.uses_password() {
                 0
             } else if provider == Provider::Gmail {
                 1
@@ -422,6 +440,7 @@ pub async fn sync_account_with(
         .messages
         .iter()
         .map(|m| m.provider_message_id.clone())
+        .chain(std::mem::take(&mut batch.checkpoint.verified_ids))
         .collect();
     if !verified.is_empty() {
         sqlx::query("UPDATE mail_messages SET last_verified_at=now() WHERE account_id=$1 AND provider_message_id=ANY($2)").bind(account).bind(verified).execute(&mut *tx).await?;
@@ -548,7 +567,19 @@ pub async fn process_one_sync_with(
             tx.commit().await?;
             return Ok(false);
         }
+        // A rejected password stays rejected. Retrying every minute could
+        // lock the mailbox, so ask the person to reconnect instead.
+        let password_rejected = error.code == "sync_provider_authorization"
+            && sqlx::query("UPDATE provider_accounts SET status='reconnect_required',updated_at=now() WHERE id=$1 AND provider IN ('icloud','imap') AND status='connected'")
+                .bind(account)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected()
+                == 1;
         let active:bool=sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM provider_accounts a JOIN memberships m ON m.workspace_id=a.workspace_id AND m.user_id=a.user_id JOIN users u ON u.id=a.user_id JOIN workspaces w ON w.id=a.workspace_id WHERE a.id=$1 AND a.disabled_at IS NULL AND a.status='connected' AND m.revoked_at IS NULL AND u.disabled_at IS NULL AND w.disabled_at IS NULL)").bind(account).fetch_one(&mut *tx).await?;
+        if password_rejected {
+            notify_account_status(&mut tx, workspace, user).await?;
+        }
         if !active {
             sqlx::query("DELETE FROM mail_sync_wakeups WHERE account_id=$1")
                 .bind(account)

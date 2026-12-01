@@ -29,6 +29,9 @@ pub struct Config {
     pub ai: Option<AiProvider>,
     pub ai_model: String,
     pub decision_adapter: Option<DecisionAdapter>,
+    /// Lets IMAP and SMTP accounts use servers on private networks. Off by
+    /// default so account settings cannot reach this server's own network.
+    pub allow_private_mail_hosts: bool,
 }
 
 #[derive(Clone)]
@@ -300,6 +303,10 @@ impl Config {
                 optional("POSTMERE_DECISION_URL"),
                 optional("POSTMERE_DECISION_TOKEN"),
             )?,
+            allow_private_mail_hosts: matches!(
+                optional("POSTMERE_ALLOW_PRIVATE_MAIL_HOSTS").as_deref(),
+                Some("1" | "true")
+            ),
         })
     }
 }
