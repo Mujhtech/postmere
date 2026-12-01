@@ -2,7 +2,7 @@
 
 ![Postmere's welcome screen: "A home for your mail."](docs/images/onboarding.png)
 
-A native SwiftUI email client for macOS. All Google and Microsoft mail accounts connect through a Rust/PostgreSQL workspace server, with no application-imposed limit on connected accounts. The backend uses a [Cargo workspace of connected feature crates](server/ARCHITECTURE.md).
+A native SwiftUI email client for macOS. Google, Microsoft, iCloud, and other IMAP mail accounts connect through a Rust/PostgreSQL workspace server, with no application-imposed limit on connected accounts. The backend uses a [Cargo workspace of connected feature crates](server/ARCHITECTURE.md).
 
 Messages, unfinished drafts, rich text, attachments, snippets, saved views, sender rules, and private notes persist on this Mac. File attachments are copied into app-owned storage. An interrupted draft can be resumed after launch; a damaged mailbox file is preserved and reported instead of silently overwritten.
 
@@ -41,7 +41,7 @@ On first launch, sign in on the required workspace setup screen using your serve
 
 If the connection is unavailable, Postmere retries your saved sign-in without asking for a password. Signing out locks the Mac immediately; any pending server revocation is stored securely and retried when the app can reconnect.
 
-After workspace sign-in, choose **Gmail** or **Outlook** to connect your first inbox in your browser, or choose **Set up later**. You can then enable notifications and make Postmere your default mail app for opening email links on this Mac. Both steps are optional. To make Postmere the default later, choose **Settings → General → Default mail app**. Open **Settings → Accounts** to add more accounts, reconnect an account, or enable calendar access for booking and RSVP. Each account has its own sender identity, inbox, signature, and notification settings.
+After workspace sign-in, choose **Gmail** or **Outlook** to connect your first inbox in your browser, **iCloud Mail** to sign in with an [app-specific password](https://support.apple.com/102654), or **Other mail** for any IMAP server, or choose **Set up later**. IMAP accounts use folders rather than labels and don't offer calendar features. You can then enable notifications and make Postmere your default mail app for opening email links on this Mac. Both steps are optional. To make Postmere the default later, choose **Settings → General → Default mail app**. Open **Settings → Accounts** to add more accounts, reconnect an account, or enable calendar access for booking and RSVP. Each account has its own sender identity, inbox, signature, and notification settings.
 
 There is no connected-account count cap in Postmere. Provider quotas and server capacity still determine throughput. The server bounds concurrent operations and unfinished sign-in attempts separately from the number of connected accounts.
 

@@ -16,7 +16,7 @@ struct MessageLabelButton: View {
         .help("Edit labels or categories for this message")
         .accessibilityLabel("Label message")
         .accessibilityValue(isPresented ? "Shown" : "Hidden")
-        .disabled(message?.mailAccount.isConnected != true)
+        .disabled(message?.mailAccount.isConnected != true || message?.mailAccount.supportsLabels != true)
         .popover(isPresented: $isPresented, arrowEdge: .bottom) {
             if let message {
                 VStack(alignment: .leading, spacing: 10) {

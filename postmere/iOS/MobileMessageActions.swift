@@ -126,7 +126,7 @@ struct MobileMessageMenu: View {
                     }
                     Button(message.workflow.privateNote.isEmpty ? "Add Private Note…" : "Edit Private Note…",
                            systemImage: "note.text") { presenter.task = .note(message) }
-                    if message.mailAccount.isConnected, message.backendMessageID != nil {
+                    if message.mailAccount.isConnected, message.mailAccount.supportsLabels, message.backendMessageID != nil {
                         Button(message.mailAccount.remote?.provider == "microsoft" ? "Categories…" : "Labels…",
                                systemImage: "tag") { presenter.task = .labels(message) }
                     }

@@ -755,6 +755,16 @@ final class BackendSession {
         return try await request("POST", "/v1/mail/oauth/\(provider)/start", body: OAuthOptions(calendarAccess: calendarAccess))
     }
 
+    /// Connects iCloud or another IMAP server, then refreshes the account list.
+    func connectPasswordAccount(_ input: PasswordAccountInput) async throws -> BackendAccount {
+        guard PasswordAccountInput.isPasswordProvider(input.provider) else { throw BackendError.invalidURL }
+        let requestGeneration = generation
+        let account: BackendAccount = try await request("POST", "/v1/mail/accounts/password", body: input)
+        try await refreshAccounts()
+        guard requestGeneration == generation else { throw BackendError.notConnected }
+        return account
+    }
+
     /// Returns the connected account's ID.
     @discardableResult
     func waitForOAuth(_ connection: OAuthStart, expectedAccountID: UUID? = nil) async throws -> UUID {

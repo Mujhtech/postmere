@@ -150,7 +150,7 @@ struct WorkspaceOnboardingView: View {
                 .accessibilityLabel("A home for your mail.")
                 .accessibilityAddTraits(.isHeader)
 
-                Text("Bring your Gmail and Outlook inboxes together in one Postmere workspace.")
+                Text("Bring your Gmail, Outlook, iCloud and other inboxes together in one Postmere workspace.")
                     .font(.system(size: compact ? 15 : 17))
                     .foregroundStyle(.secondary).lineSpacing(3)
                     .frame(maxWidth: 350)

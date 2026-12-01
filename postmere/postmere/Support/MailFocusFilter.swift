@@ -37,7 +37,13 @@ nonisolated struct MailFocusAccount: AppEntity {
     let provider: String
 
     var displayRepresentation: DisplayRepresentation {
-        DisplayRepresentation(title: "\(email)", subtitle: "\(provider == "gmail" ? "Google" : "Microsoft Outlook")")
+        let name = switch provider {
+        case "gmail": "Google"
+        case "microsoft": "Microsoft Outlook"
+        case "icloud": "iCloud"
+        default: "IMAP"
+        }
+        return DisplayRepresentation(title: "\(email)", subtitle: "\(name)")
     }
 }
 
@@ -58,7 +64,7 @@ nonisolated enum MailFocusAccountCatalog {
         var seen: Set<String> = []
         return records.compactMap { record in
             guard record.localID.hasPrefix("remote:"), record.status == "connected",
-                  ["gmail", "microsoft"].contains(record.provider),
+                  ["gmail", "microsoft", "icloud", "imap"].contains(record.provider),
                   !record.email.isEmpty, seen.insert(record.localID).inserted else { return nil }
             return MailFocusAccount(id: record.localID, email: record.email,
                                     displayName: record.displayName, provider: record.provider)

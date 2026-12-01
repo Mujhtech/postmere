@@ -1,13 +1,37 @@
 import SwiftUI
 
-enum OnboardingMailProvider: String, CaseIterable {
+enum OnboardingMailProvider: String, CaseIterable, Identifiable {
+    var id: String { rawValue }
     case gmail
     case outlook = "microsoft"
+    case icloud
+    case imap
 
-    var name: String { self == .gmail ? "Gmail" : "Outlook" }
-    var accounts: String {
-        self == .gmail ? "Google accounts and Google Workspace" : "Outlook.com and Microsoft 365"
+    var name: String {
+        switch self {
+        case .gmail: "Gmail"
+        case .outlook: "Outlook"
+        case .icloud: "iCloud Mail"
+        case .imap: "Other mail"
+        }
     }
+    var accounts: String {
+        switch self {
+        case .gmail: "Google accounts and Google Workspace"
+        case .outlook: "Outlook.com and Microsoft 365"
+        case .icloud: "iCloud.com, me.com and custom domains, with an app-specific password"
+        case .imap: "Fastmail, Yahoo, Zoho and other IMAP servers"
+        }
+    }
+    var brand: Brand {
+        switch self {
+        case .gmail: .gmail
+        case .outlook: .outlook
+        case .icloud: .icloud
+        case .imap: .imap
+        }
+    }
+    var usesBrowser: Bool { self == .gmail || self == .outlook }
 }
 
 struct OnboardingInboxPicker: View {
@@ -21,6 +45,7 @@ struct OnboardingInboxPicker: View {
     @Environment(\.postmereAccent) private var palette
     @State private var connection = MailAccountConnection()
     @State private var hovered: OnboardingMailProvider?
+    @State private var passwordProvider: OnboardingMailProvider?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -37,7 +62,7 @@ struct OnboardingInboxPicker: View {
                 ForEach(OnboardingMailProvider.allCases, id: \.self) { provider in
                     providerButton(provider)
                 }
-                if connection.provider != nil {
+                if let provider = connection.provider, !PasswordAccountInput.isPasswordProvider(provider) {
                     HStack {
                         Text("Finish signing in in your browser.").foregroundStyle(.secondary)
                         Spacer(minLength: 8)
@@ -51,6 +76,9 @@ struct OnboardingInboxPicker: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onDisappear(perform: connection.cancel)
+        .sheet(item: $passwordProvider, onDismiss: connection.revealPendingAccount) { provider in
+            PasswordAccountSheet(provider: provider.rawValue, session: session, connection: connection) { await onSync() }
+        }
         .onChange(of: connection.newAccount) { _, account in
             guard let account else { return }
             connection.newAccount = nil
@@ -60,7 +88,11 @@ struct OnboardingInboxPicker: View {
 
     private func providerButton(_ provider: OnboardingMailProvider) -> some View {
         Button {
-            connection.start(provider.rawValue, session: session) { await onSync() }
+            if provider.usesBrowser {
+                connection.start(provider.rawValue, session: session) { await onSync() }
+            } else {
+                passwordProvider = provider
+            }
         } label: {
             HStack(spacing: 14) {
                 OnboardingProviderMark(provider: provider)
@@ -77,7 +109,7 @@ struct OnboardingInboxPicker: View {
                 if connection.provider == provider.rawValue {
                     ProgressView().controlSize(.small)
                 } else {
-                    Image(systemName: "arrow.up.right")
+                    Image(systemName: provider.usesBrowser ? "arrow.up.right" : "chevron.right")
                         .font(.callout.weight(.medium)).foregroundStyle(.secondary)
                 }
             }
@@ -95,7 +127,7 @@ struct OnboardingInboxPicker: View {
         }
         .disabled(session.isBusy || connection.provider != nil)
         .accessibilityLabel("Connect \(provider.name)")
-        .accessibilityHint("Opens sign-in in your browser.")
+        .accessibilityHint(provider.usesBrowser ? "Opens sign-in in your browser." : "Asks for your email and password.")
     }
 }
 
@@ -104,7 +136,7 @@ struct OnboardingProviderMark: View {
 
     var body: some View {
         GeometryReader { proxy in
-            BrandMark(brand: provider == .gmail ? .gmail : .outlook, size: min(proxy.size.width, proxy.size.height))
+            BrandMark(brand: provider.brand, size: min(proxy.size.width, proxy.size.height))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .accessibilityHidden(true)

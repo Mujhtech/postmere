@@ -15,6 +15,22 @@ nonisolated struct BackendAccount: Codable, Equatable, Identifiable, Sendable {
     var hiddenFromAssistants: Bool? = nil
 }
 
+/// Signs in to iCloud Mail or another IMAP server. The server checks both the
+/// IMAP and SMTP sign-ins before saving anything.
+nonisolated struct PasswordAccountInput: Encodable, Sendable {
+    var provider: String
+    var email: String
+    var password: String
+    var username: String? = nil
+    var imapHost: String? = nil
+    var imapPort: Int? = nil
+    var smtpHost: String? = nil
+    var smtpPort: Int? = nil
+    var smtpSecurity: String? = nil
+
+    static func isPasswordProvider(_ provider: String) -> Bool { ["icloud", "imap"].contains(provider) }
+}
+
 nonisolated struct BackendAddress: Codable, Sendable {
     var name: String?
     var email: String

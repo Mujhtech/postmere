@@ -13,6 +13,7 @@ struct MobileAccountsSettings: View {
     @State private var renaming: BackendAccount?
     @State private var disconnecting: BackendAccount?
     @State private var busyAccount: UUID?
+    @State private var passwordReconnect: BackendAccount?
 
     private var session: BackendSession { runtime.backend }
     private var store: MailStore { runtime.store }
@@ -22,7 +23,7 @@ struct MobileAccountsSettings: View {
             Section {
                 ForEach(session.accounts) { account in row(account) }
                 if session.accounts.isEmpty {
-                    Text("Add a Gmail or Outlook account to start.").foregroundStyle(.secondary)
+                    Text("Add a Gmail, Outlook, iCloud or IMAP account to start.").foregroundStyle(.secondary)
                 }
             } footer: {
                 Text("Tap ••• to rename, reconnect or disconnect an account.")
@@ -81,6 +82,10 @@ struct MobileAccountsSettings: View {
         .onDisappear(perform: connection.cancel)
         .sheet(item: $renaming) { MobileAccountRenameSheet(account: $0, session: session) }
         .sheet(item: $connection.newAccount) { MobileAccountRenameSheet(account: $0, session: session, isNew: true) }
+        .sheet(item: $passwordReconnect) { account in
+            PasswordAccountSheet(provider: account.provider, session: session, connection: connection,
+                                 reconnecting: account) { await runtime.sync() }
+        }
         .confirmationDialog("Disconnect this account?", isPresented: Binding(get: { disconnecting != nil }, set: { if !$0 { disconnecting = nil } }),
                             titleVisibility: .visible, presenting: disconnecting) { account in
             Button("Disconnect \(account.name ?? account.email)", role: .destructive) { disconnect(account) }
@@ -137,6 +142,10 @@ struct MobileAccountsSettings: View {
     }
 
     private func reconnect(_ account: BackendAccount) {
+        if PasswordAccountInput.isPasswordProvider(account.provider) {
+            passwordReconnect = account
+            return
+        }
         connection.start(account.provider, session: session, reconnecting: account, calendarAccess: calendarAccess) {
             await runtime.sync()
         }

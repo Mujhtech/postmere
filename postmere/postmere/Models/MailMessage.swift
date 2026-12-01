@@ -19,6 +19,8 @@ struct MailAccount: RawRepresentable, Codable, CaseIterable, Identifiable, Hasha
     var isRemote: Bool { rawValue.hasPrefix("remote:") }
     var isLive: Bool { isRemote }
     var isConnected: Bool { remote?.status == "connected" }
+    /// Gmail labels and Outlook categories. IMAP accounts have folders only.
+    var supportsLabels: Bool { ["gmail", "microsoft"].contains(remote?.provider ?? "") }
     var remote: RemoteAccountIdentity? { RemoteAccountRegistry.accounts.first { $0.localID == rawValue } }
     var name: String { self == .unassigned ? "Choose an account" : isRemote ? remote?.email ?? "Disconnected account" : rawValue }
     static func scopeLabel(for id: String?, providerEmail: String? = nil) -> String {

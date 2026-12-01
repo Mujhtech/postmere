@@ -15,6 +15,9 @@ enum Brand: String, CaseIterable, Sendable {
     case claude, openai, cursor, vscode
     case ups, usps, fedex, dhl
     case gmail, outlook
+    case icloud
+    /// Any other IMAP server: a generic envelope, since there is no brand.
+    case imap
 
     /// Official brand colour.
     var color: Color {
@@ -36,6 +39,8 @@ enum Brand: String, CaseIterable, Sendable {
         case .dhl: Color(hex: 0xFFCC00)
         case .gmail: Color(hex: 0xEA4335)
         case .outlook: Color(hex: 0x0F6CBD)
+        case .icloud: Color(hex: 0x3693F3)
+        case .imap: Color(hex: 0x6E6E73)
         }
     }
 
@@ -55,11 +60,29 @@ enum Brand: String, CaseIterable, Sendable {
         switch mailProvider {
         case "gmail": self = .gmail
         case "microsoft": self = .outlook
+        case "icloud": self = .icloud
+        case "imap": self = .imap
         default: return nil
         }
     }
 
-    var image: Image { Image("Brands/\(rawValue)") }
+    /// "Gmail", "Outlook", "iCloud" or "IMAP", for a connected account's provider.
+    static func mailProviderName(_ provider: String?) -> String? {
+        switch provider.flatMap(Brand.init(mailProvider:)) {
+        case .gmail: "Gmail"
+        case .outlook: "Outlook"
+        case .icloud: "iCloud"
+        case .imap: "IMAP"
+        default: nil
+        }
+    }
+
+    var image: Image {
+        switch self {
+        case .imap: Image(systemName: "envelope.fill")
+        default: Image("Brands/\(rawValue)")
+        }
+    }
 
     /// Recognises an assistant from the name it registered with.
     init?(clientName: String) {

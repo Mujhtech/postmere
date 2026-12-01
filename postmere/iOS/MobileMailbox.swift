@@ -1231,7 +1231,8 @@ private struct MobileActionToast: View {
 
 // MARK: - Connecting accounts
 
-/// A workspace without mail accounts. Gmail and Outlook connect in the browser.
+/// A workspace without mail accounts. Gmail and Outlook connect in the browser;
+/// iCloud and IMAP with a password.
 struct MobileConnectAccounts: View {
     let runtime: MailRuntime
     @State private var connection = MailAccountConnection()
@@ -1255,32 +1256,49 @@ struct MobileConnectAccounts: View {
     }
 }
 
-/// "Continue with Gmail / Outlook", with the browser hand-off state.
+/// "Continue with Gmail / Outlook" in the browser, or iCloud and other IMAP
+/// servers with a password.
 struct MobileProviderButtons: View {
     let runtime: MailRuntime
     let connection: MailAccountConnection
     var calendarAccess = false
+    @State private var passwordProvider: PasswordProvider?
 
-    private let providers: [(String, String, Brand)] = [("gmail", "Gmail", .gmail), ("microsoft", "Outlook", .outlook)]
+    private struct PasswordProvider: Identifiable { let id: String }
+
+    private let providers: [(String, String, Brand)] = [
+        ("gmail", "Gmail", .gmail), ("microsoft", "Outlook", .outlook),
+        ("icloud", "iCloud Mail", .icloud), ("imap", "Other Mail (IMAP)", .imap),
+    ]
+
+    /// Only the browser hand-off waits here; password sign-in waits in its sheet.
+    private var browserProvider: String? {
+        connection.provider.flatMap { PasswordAccountInput.isPasswordProvider($0) ? nil : $0 }
+    }
 
     var body: some View {
         VStack(spacing: 10) {
             ForEach(providers, id: \.0) { provider, name, logo in
-                let waiting = connection.provider == provider
+                let waiting = browserProvider == provider
+                let password = PasswordAccountInput.isPasswordProvider(provider)
                 Button {
-                    connection.start(provider, session: runtime.backend, calendarAccess: calendarAccess) { await runtime.sync() }
+                    if password {
+                        passwordProvider = PasswordProvider(id: provider)
+                    } else {
+                        connection.start(provider, session: runtime.backend, calendarAccess: calendarAccess) { await runtime.sync() }
+                    }
                 } label: {
                     HStack(spacing: 14) {
                         BrandMark(brand: logo, size: 22)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(waiting ? "Finish in your browser…" : "Continue with \(name)")
+                            Text(waiting ? "Finish in your browser…" : password ? name : "Continue with \(name)")
                                 .font(.body.weight(.semibold))
                             if waiting {
                                 Text("Return here when you’ve signed in.").font(.caption).foregroundStyle(.secondary)
                             }
                         }
                         Spacer()
-                        if waiting { ProgressView() } else { Image(systemName: "arrow.right").foregroundStyle(.tertiary) }
+                        if waiting { ProgressView() } else { Image(systemName: password ? "chevron.right" : "arrow.right").foregroundStyle(.tertiary) }
                     }
                     .padding(.horizontal, 18)
                     .frame(minHeight: 56)
@@ -1291,11 +1309,14 @@ struct MobileProviderButtons: View {
                 .disabled(connection.provider != nil && !waiting)
                 .opacity(connection.provider != nil && !waiting ? 0.5 : 1)
             }
-            if connection.provider != nil {
+            if browserProvider != nil {
                 Button("Cancel") { connection.cancel() }
                     .font(.subheadline.weight(.medium))
                     .padding(.top, 4)
             }
+        }
+        .sheet(item: $passwordProvider, onDismiss: connection.revealPendingAccount) { provider in
+            PasswordAccountSheet(provider: provider.id, session: runtime.backend, connection: connection) { await runtime.sync() }
         }
     }
 }

@@ -14,6 +14,13 @@ struct BackendConnectionView: View {
     @State private var accountToDisconnect: BackendAccount?
     @State private var disconnectingAccountID: UUID?
     @State private var renaming: BackendAccount?
+    @State private var passwordSheet: PasswordSheetRequest?
+
+    struct PasswordSheetRequest: Identifiable {
+        let provider: String
+        var account: BackendAccount?
+        var id: String { "\(provider):\(account?.id.uuidString ?? "new")" }
+    }
 
     private var isManagingAccounts: Bool {
         session.isBusy || connection.provider != nil || disconnectingAccountID != nil
@@ -60,10 +67,10 @@ struct BackendConnectionView: View {
                         accountRow(account)
                     }
                     if session.accounts.isEmpty {
-                        Text("Add a Google or Outlook account to start.")
+                        Text("Add a Google, Outlook, iCloud or IMAP account to start.")
                             .font(.system(size: 12)).foregroundStyle(.secondary)
                     }
-                    if connection.provider != nil {
+                    if let provider = connection.provider, !PasswordAccountInput.isPasswordProvider(provider) {
                         HStack(spacing: 8) {
                             ProgressView().controlSize(.small)
                             Text(connection.reconnectingEmail.map { "Sign in as \($0) in your browser" } ?? "Finish signing in in your browser")
@@ -76,6 +83,9 @@ struct BackendConnectionView: View {
                         Menu {
                             Button { connect("gmail") } label: { Label { Text("Google") } icon: { Brand.gmail.menuImage() } }
                             Button { connect("microsoft") } label: { Label { Text("Outlook") } icon: { Brand.outlook.menuImage() } }
+                            Button { connect("icloud") } label: { Label { Text("iCloud") } icon: { Brand.icloud.menuImage() } }
+                            Divider()
+                            Button { connect("imap") } label: { Label("Other Mail (IMAP)…", systemImage: "envelope") }
                         } label: {
                             Label("Add Account", systemImage: "plus")
                         }
@@ -157,6 +167,10 @@ struct BackendConnectionView: View {
         .sheet(item: $connection.newAccount) { account in
             AccountNamingSheet(account: account, session: session, isNew: true)
         }
+        .sheet(item: $passwordSheet, onDismiss: connection.revealPendingAccount) { request in
+            PasswordAccountSheet(provider: request.provider, session: session, connection: connection,
+                                 reconnecting: request.account) { await onSync() }
+        }
         .confirmationDialog("Disconnect mail account?", isPresented: Binding(
             get: { accountToDisconnect != nil },
             set: { if !$0 { accountToDisconnect = nil } }
@@ -203,15 +217,15 @@ struct BackendConnectionView: View {
     }
 
     private func accountRow(_ account: BackendAccount) -> some View {
-        let google = account.provider == "gmail"
+        let brand = Brand(mailProvider: account.provider) ?? .imap
         let connected = account.status == "connected"
         let synced = account.lastSyncedAt.map { "synced \($0.formatted(.relative(presentation: .named)))" }
         return HStack(spacing: 11) {
-            BrandTile(brand: google ? .gmail : .outlook, size: 24)
+            BrandTile(brand: brand, size: 24)
                 .opacity(connected ? 1 : 0.6)
             VStack(alignment: .leading, spacing: 1) {
                 Text(account.name ?? account.email).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
-                Text([account.name == nil ? nil : account.email, google ? "Google" : "Outlook", connected ? synced : "needs reconnecting"]
+                Text([account.name == nil ? nil : account.email, account.provider == "gmail" ? "Google" : Brand.mailProviderName(account.provider), connected ? synced : "needs reconnecting"]
                     .compactMap { $0 }.joined(separator: " · "))
                     .lineLimit(1).truncationMode(.middle)
                     .font(.system(size: 11.5))
@@ -255,6 +269,10 @@ struct BackendConnectionView: View {
 
     private func connect(_ provider: String, reconnecting account: BackendAccount? = nil) {
         guard !isManagingAccounts else { return }
+        if PasswordAccountInput.isPasswordProvider(provider) {
+            passwordSheet = PasswordSheetRequest(provider: provider, account: account)
+            return
+        }
         connection.start(provider, session: session, reconnecting: account,
                          calendarAccess: calendarAccess) { await onSync() }
     }

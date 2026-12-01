@@ -99,14 +99,8 @@ struct MobileAccountAvatar: View {
 }
 
 extension Brand {
-    /// "Gmail" or "Outlook", for a connected account's provider.
-    static func providerName(_ provider: String?) -> String? {
-        switch provider.flatMap(Brand.init(mailProvider:)) {
-        case .gmail: "Gmail"
-        case .outlook: "Outlook"
-        default: nil
-        }
-    }
+    /// "Gmail", "Outlook", "iCloud" or "IMAP", for a connected account's provider.
+    static func providerName(_ provider: String?) -> String? { mailProviderName(provider) }
 }
 
 /// A leading-aligned vertical stack that adds no spacing around children with no height,
