@@ -178,37 +178,49 @@ private struct OverviewContent: View {
         }
     }
 
+    /// Side by side when they fit; stacked when the Ask panel or a narrow window
+    /// leaves too little room, rather than wrapping counts and cutting off titles.
     private var tileRow: some View {
-        HStack(spacing: 10) {
-            ForEach(tiles) { tile in
-                Button { startTriage(tile.section) } label: {
-                    HStack(spacing: 12) {
-                        PostmereIcon(symbol(for: tile.section.mailbox), size: 15)
-                            .foregroundStyle(palette.accentInk)
-                            .frame(width: 34, height: 34)
-                            .background(palette.accentInk.opacity(0.10), in: Circle())
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(tile.count.formatted())
-                                .font(.system(size: 22, weight: .semibold, design: .serif))
-                                .monospacedDigit()
-                                .contentTransition(.numericText(value: Double(tile.count)))
-                            Text(tile.title)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                        Spacer(minLength: 0)
-                        PostmereIcon("chevron.right", size: 10).foregroundStyle(.tertiary)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                }
-                .buttonStyle(OverviewTileStyle())
-                .animation(.snappy, value: tile.count)
-                .help("Start with \(tile.title.lowercased())")
-                .accessibilityLabel("\(tile.count) \(tile.title)")
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                ForEach(tiles) { tile in self.tile(tile) }
+            }
+            VStack(spacing: 8) {
+                ForEach(tiles) { tile in self.tile(tile) }
             }
         }
+    }
+
+    private func tile(_ tile: Tile) -> some View {
+        Button { startTriage(tile.section) } label: {
+            HStack(spacing: 12) {
+                PostmereIcon(symbol(for: tile.section.mailbox), size: 15)
+                    .foregroundStyle(palette.accentInk)
+                    .frame(width: 34, height: 34)
+                    .background(palette.accentInk.opacity(0.10), in: Circle())
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(tile.count.formatted())
+                        .font(.system(size: 22, weight: .semibold, design: .serif))
+                        .lineLimit(1)
+                        .monospacedDigit()
+                        .contentTransition(.numericText(value: Double(tile.count)))
+                    Text(tile.title)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                .fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 0)
+                PostmereIcon("chevron.right", size: 10).foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 14)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
+        }
+        .buttonStyle(OverviewTileStyle())
+        .animation(.snappy, value: tile.count)
+        .help("Start with \(tile.title.lowercased())")
+        .accessibilityLabel("\(tile.count) \(tile.title)")
     }
 
     // MARK: Empty
