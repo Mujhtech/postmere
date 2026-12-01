@@ -183,6 +183,9 @@ nonisolated struct BackendHTTPClient: Sendable {
             switch status {
             case 408, 504: return BackendAIError.timeout
             case 502, 503: return BackendAIError.unavailable
+            // A route the server doesn't have answers with an empty 404, unlike a missing message.
+            case 404 where data.isEmpty:
+                return BackendError.response(404, "Your Postmere server needs an update for this feature. Ask your administrator to update it to version 1.1 or later.")
             default: break
             }
         }
