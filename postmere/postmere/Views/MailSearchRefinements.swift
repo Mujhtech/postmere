@@ -143,8 +143,6 @@ struct MailSearchRefinements: View {
                 .disabled(!store.hasSearchCriteria)
             if canSearchOnline { Button("Search Online…", action: onSearchOnline) }
             Button("Search Tips…") { optionsPanel = .help }
-            Divider()
-            Button("Done Searching", action: store.endSearch)
         } label: {
             PostmereIcon("ellipsis.circle", size: 15)
                 .foregroundStyle(PostmereTheme.icon)
