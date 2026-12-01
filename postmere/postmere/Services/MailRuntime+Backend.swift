@@ -226,10 +226,23 @@ extension MailRuntime {
         guard let identity = after.mailAccount.remote, backend.isAccountConnected(identity.accountID, scope: identity.scope),
               before.account == after.account, before.backendMessageID == after.backendMessageID,
               let id = after.backendMessageID else { throw BackendError.notConnected }
-        let _: BackendEmpty = try await backend.request("PATCH", "/v1/mail/messages/\(id.uuidString)", body: BackendMutation(
+        let body = BackendMutation(
             isRead: before.isUnread != after.isUnread ? !after.isUnread : nil,
             isStarred: before.isStarred != after.isStarred ? after.isStarred : nil,
-            mailbox: before.mailbox != after.mailbox ? after.mailbox.rawValue : nil))
+            mailbox: before.mailbox != after.mailbox ? after.mailbox.rawValue : nil)
+        // A provider that is briefly rate-limiting or busy gets a short, growing pause
+        // rather than the change being rolled back.
+        var delay: Duration = .seconds(2)
+        for attempt in 1...5 {
+            do {
+                let _: BackendEmpty = try await backend.request("PATCH", "/v1/mail/messages/\(id.uuidString)", body: body)
+                return
+            } catch BackendError.response(let status, _) where [429, 503].contains(status) && attempt < 5 {
+                try await Task.sleep(for: delay)
+                delay *= 2
+                guard backend.isAccountConnected(identity.accountID, scope: identity.scope) else { throw BackendError.notConnected }
+            }
+        }
     }
 
     func resolveBackendAttachment(_ attachment: MailAttachment, in message: MailMessage) async throws -> MailAttachment {

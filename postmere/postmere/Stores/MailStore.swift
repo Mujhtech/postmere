@@ -169,6 +169,8 @@ final class MailStore {
     @ObservationIgnored var activeProviderPages: [ProviderPageRead] = []
     @ObservationIgnored var suppressRemoteMutations = false
     @ObservationIgnored var remoteMutationTasks: [UUID: Task<Void, Never>] = [:]
+    /// At most three message changes reach the provider at a time.
+    @ObservationIgnored let remoteMutationGate = MailMutationGate(limit: 3)
     @ObservationIgnored var persistence: MailPersistence?
     private static let persistenceQueue = DispatchQueue(label: "postmere.mail.persistence", qos: .utility)
     var saveQueue: DispatchQueue { Self.persistenceQueue }

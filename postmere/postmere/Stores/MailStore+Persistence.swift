@@ -443,6 +443,9 @@ extension MailStore {
         remoteMutationTasks[message.id] = Task { [weak self] in
             await priorTask?.value
             guard let self else { return }
+            // A batch of 50 or more must not reach the provider all at once.
+            await self.remoteMutationGate.acquire()
+            defer { self.remoteMutationGate.release() }
             do {
                 guard let remoteMutation = self.remoteMutation else { throw MailStorageError.missingSender }
                 try await remoteMutation(old, message)
@@ -480,5 +483,33 @@ extension MailStore {
         if old.isStarred != message.isStarred && pending.isStarred == message.isStarred { pending.isStarred = nil }
         if old.mailbox != message.mailbox && pending.mailbox == message.mailbox { pending.mailbox = nil }
         providerOverrides[message.id] = pending.isEmpty ? nil : pending
+    }
+}
+
+/// Lets a few provider changes run at once and queues the rest in order, so
+/// moving or marking many messages doesn't trip the provider's rate limit.
+@MainActor
+final class MailMutationGate {
+    private let limit: Int
+    private var running = 0
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    init(limit: Int) { self.limit = limit }
+
+    func acquire() async {
+        if running < limit {
+            running += 1
+            return
+        }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func release() {
+        if waiting.isEmpty {
+            running = max(0, running - 1)
+        } else {
+            // The slot passes straight to the next change in line.
+            waiting.removeFirst().resume()
+        }
     }
 }
