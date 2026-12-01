@@ -133,6 +133,36 @@ struct SidebarView: View {
             .scrollContentBackground(theme == .native ? .automatic : .hidden)
             .accessibilityLabel("Mailboxes and account inboxes")
 
+            if let version = AppUpdater.shared.readyUpdateVersion {
+                Button { AppUpdater.shared.restartToUpdate() } label: {
+                    HStack(spacing: 8) {
+                        PostmereIcon("arrow.down.to.line", size: 13)
+                            .foregroundStyle(accent.accentInk)
+                            .frame(width: 18)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Restart to Update")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(sidebarText)
+                            Text("Postmere \(version) is ready")
+                                .font(.system(size: 11))
+                                .foregroundStyle(sidebarSecondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    .background(accent.selectionFill.opacity(0.6), in: .rect(cornerRadius: 8))
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 8)
+                .help("Postmere \(version) has downloaded. Restart now to install it, or it installs when you quit.")
+                .accessibilityLabel("Restart to update to Postmere \(version)")
+                .accessibilityIdentifier("sidebar.updateReady")
+                .transition(.opacity)
+            }
+
             Divider()
 
             if runtime.backend.workspaces.count > 1 {
