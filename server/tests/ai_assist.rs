@@ -18,7 +18,13 @@ use tower::ServiceExt;
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-async fn request(app: &Router, method: &str, path: &str, token: &str, body: Value) -> (StatusCode, Value) {
+async fn request(
+    app: &Router,
+    method: &str,
+    path: &str,
+    token: &str,
+    body: Value,
+) -> (StatusCode, Value) {
     let response = app
         .clone()
         .oneshot(
@@ -79,7 +85,8 @@ async fn fake_model(seen: Arc<Mutex<Vec<Value>>>, message: Uuid, other: Uuid) ->
 
 #[tokio::test]
 async fn assistance_endpoints_are_scoped_and_validate_model_output() {
-    let url = std::env::var("POSTMERE_TEST_DATABASE_URL").expect("Use the isolated non-superuser test database");
+    let url = std::env::var("POSTMERE_TEST_DATABASE_URL")
+        .expect("Use the isolated non-superuser test database");
     let pool = db::connect(&url).await.unwrap();
     db::migrate(&pool).await.unwrap();
     let message = Uuid::new_v4();
@@ -97,28 +104,80 @@ async fn assistance_endpoints_are_scoped_and_validate_model_output() {
     let workspace = Uuid::new_v4();
     let user = Uuid::new_v4();
     let email = format!("assist-{user}@example.test");
-    let hash = hash_password(Zeroizing::new("assist fixture password".into())).await.unwrap();
-    sqlx::query("INSERT INTO workspaces(id,name) VALUES($1,'Assist')").bind(workspace).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO users(id,email,password_hash) VALUES($1,$2,$3)").bind(user).bind(&email).bind(&hash).execute(&pool).await.unwrap();
-    sqlx::query("INSERT INTO memberships(workspace_id,user_id,role) VALUES($1,$2,'member')").bind(workspace).bind(user).execute(&pool).await.unwrap();
-    let (status, value) = request(&app, "POST", "/v1/auth/login", "",
-        json!({"email":email,"password":"assist fixture password","workspace_id":workspace})).await;
+    let hash = hash_password(Zeroizing::new("assist fixture password".into()))
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO workspaces(id,name) VALUES($1,'Assist')")
+        .bind(workspace)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO users(id,email,password_hash) VALUES($1,$2,$3)")
+        .bind(user)
+        .bind(&email)
+        .bind(&hash)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO memberships(workspace_id,user_id,role) VALUES($1,$2,'member')")
+        .bind(workspace)
+        .bind(user)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, value) = request(
+        &app,
+        "POST",
+        "/v1/auth/login",
+        "",
+        json!({"email":email,"password":"assist fixture password","workspace_id":workspace}),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK);
-    let token = serde_json::from_value::<SessionResponse>(value).unwrap().token;
+    let token = serde_json::from_value::<SessionResponse>(value)
+        .unwrap()
+        .token;
 
     // AI stays off until the user turns it on.
-    assert_eq!(request(&app, "POST", "/v1/ai/quick-replies", &token, json!({"message_ids":[message]})).await.0, StatusCode::FORBIDDEN);
-    assert_eq!(request(&app, "PUT", "/v1/ai/settings", &token, json!({"enabled":true})).await.0, StatusCode::OK);
+    assert_eq!(
+        request(
+            &app,
+            "POST",
+            "/v1/ai/quick-replies",
+            &token,
+            json!({"message_ids":[message]})
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        request(
+            &app,
+            "PUT",
+            "/v1/ai/settings",
+            &token,
+            json!({"enabled":true})
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
 
     let account = Uuid::new_v4();
-    let mut tx = db::scoped_transaction(&pool, workspace, user).await.unwrap();
+    let mut tx = db::scoped_transaction(&pool, workspace, user)
+        .await
+        .unwrap();
     sqlx::query("INSERT INTO provider_accounts(id,workspace_id,user_id,provider,email,encrypted_credentials) VALUES($1,$2,$3,'gmail','me@example.test',$4)")
         .bind(account).bind(workspace).bind(user).bind(state.crypto.seal(workspace, account, b"fake").unwrap()).execute(&mut *tx).await.unwrap();
     sqlx::query("INSERT INTO mail_messages(id,workspace_id,user_id,account_id,provider_message_id,provider_thread_id,sent_at,normalized,search_text) VALUES($1,$2,$3,$4,'in','t',now(),$5,'lease')")
         .bind(message).bind(workspace).bind(user).bind(account)
         .bind(json!({"subject":"Lease","from":{"email":"ada@example.test","name":"Ada"},"text_body":"Can you send the signed lease by Monday?"}))
         .execute(&mut *tx).await.unwrap();
-    for (index, id) in [sent, Uuid::new_v4(), Uuid::new_v4()].into_iter().enumerate() {
+    for (index, id) in [sent, Uuid::new_v4(), Uuid::new_v4()]
+        .into_iter()
+        .enumerate()
+    {
         sqlx::query("INSERT INTO mail_messages(id,workspace_id,user_id,account_id,provider_message_id,provider_thread_id,sent_at,normalized,search_text) VALUES($1,$2,$3,$4,$5,'t',now(),$6,'reply')")
             .bind(id).bind(workspace).bind(user).bind(account).bind(format!("out-{index}"))
             .bind(json!({"subject":"Re: Lease","from":{"email":"ME@example.test"},
@@ -127,12 +186,34 @@ async fn assistance_endpoints_are_scoped_and_validate_model_output() {
     }
     tx.commit().await.unwrap();
 
-    let replies = request(&app, "POST", "/v1/ai/quick-replies", &token, json!({"message_ids":[message]})).await;
+    let replies = request(
+        &app,
+        "POST",
+        "/v1/ai/quick-replies",
+        &token,
+        json!({"message_ids":[message]}),
+    )
+    .await;
     assert_eq!(replies.0, StatusCode::OK);
-    assert_eq!(replies.1["replies"].as_array().unwrap().len(), 3, "at most three replies");
+    assert_eq!(
+        replies.1["replies"].as_array().unwrap().len(),
+        3,
+        "at most three replies"
+    );
 
     // Another user's or a missing message can't be used.
-    assert_eq!(request(&app, "POST", "/v1/ai/quick-replies", &token, json!({"message_ids":[other]})).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        request(
+            &app,
+            "POST",
+            "/v1/ai/quick-replies",
+            &token,
+            json!({"message_ids":[other]})
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
 
     let proofread = request(&app, "POST", "/v1/ai/proofread", &token,
         json!({"draft_text":"I will recieve it Monday.","recipients":["ada@example.test"],"message_ids":[message]})).await;
@@ -144,39 +225,137 @@ async fn assistance_endpoints_are_scoped_and_validate_model_output() {
     let learned = request(&app, "POST", "/v1/ai/style/learn", &token, Value::Null).await;
     assert_eq!(learned.0, StatusCode::OK);
     assert_eq!(learned.1["messages_read"], 3);
-    let style_request = seen.lock().unwrap().iter()
-        .find(|input| input["text"]["format"]["name"] == "writing_style").unwrap().to_string();
-    assert!(style_request.contains("Thursday works"), "reads what the user wrote");
-    assert!(!style_request.contains("SECRET QUOTED TEXT"), "skips quoted history");
-    assert!(!style_request.contains("Can you send the signed lease"), "skips mail from others");
-    let settings = request(&app, "GET", "/v1/ai/settings", &token, Value::Null).await.1;
-    assert_eq!(settings["learned_style"], "Open with 'Hi' and keep it to two lines.");
+    let style_request = seen
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|input| input["text"]["format"]["name"] == "writing_style")
+        .unwrap()
+        .to_string();
+    assert!(
+        style_request.contains("Thursday works"),
+        "reads what the user wrote"
+    );
+    assert!(
+        !style_request.contains("SECRET QUOTED TEXT"),
+        "skips quoted history"
+    );
+    assert!(
+        !style_request.contains("Can you send the signed lease"),
+        "skips mail from others"
+    );
+    let settings = request(&app, "GET", "/v1/ai/settings", &token, Value::Null)
+        .await
+        .1;
+    assert_eq!(
+        settings["learned_style"],
+        "Open with 'Hi' and keep it to two lines."
+    );
     assert!(settings["learned_at"].is_string());
-    request(&app, "POST", "/v1/ai/quick-replies", &token, json!({"message_ids":[message]})).await;
-    assert!(seen.lock().unwrap().last().unwrap().to_string().contains("keep it to two lines"), "drafting uses the learned style");
-    let cleared = request(&app, "PUT", "/v1/ai/settings", &token, json!({"enabled":true,"learned_style":""})).await.1;
+    request(
+        &app,
+        "POST",
+        "/v1/ai/quick-replies",
+        &token,
+        json!({"message_ids":[message]}),
+    )
+    .await;
+    assert!(
+        seen.lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .to_string()
+            .contains("keep it to two lines"),
+        "drafting uses the learned style"
+    );
+    let cleared = request(
+        &app,
+        "PUT",
+        "/v1/ai/settings",
+        &token,
+        json!({"enabled":true,"learned_style":""}),
+    )
+    .await
+    .1;
     assert_eq!(cleared["learned_style"], "");
     assert!(cleared["learned_at"].is_null());
 
-    let search = request(&app, "POST", "/v1/ai/search", &token, json!({"request":"stripe invoices since october with pdfs"})).await;
+    let search = request(
+        &app,
+        "POST",
+        "/v1/ai/search",
+        &token,
+        json!({"request":"stripe invoices since october with pdfs"}),
+    )
+    .await;
     assert_eq!(search.0, StatusCode::OK);
     assert!(search.1["query"].as_str().unwrap().contains("from:stripe"));
-    assert_eq!(request(&app, "POST", "/v1/ai/search", &token, json!({"request":"  "})).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        request(
+            &app,
+            "POST",
+            "/v1/ai/search",
+            &token,
+            json!({"request":"  "})
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
 
-    let document = request(&app, "POST", "/v1/ai/document", &token,
-        json!({"message_id":message,"filename":"lease.pdf","text":"Rent is 500 a month."})).await;
+    let document = request(
+        &app,
+        "POST",
+        "/v1/ai/document",
+        &token,
+        json!({"message_id":message,"filename":"lease.pdf","text":"Rent is 500 a month."}),
+    )
+    .await;
     assert_eq!(document.0, StatusCode::OK);
-    assert_eq!(document.1["points"].as_array().unwrap().len(), 1, "unknown kinds are dropped");
-    assert_eq!(request(&app, "POST", "/v1/ai/document", &token,
-        json!({"message_id":other,"filename":"x.pdf","text":"text"})).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        document.1["points"].as_array().unwrap().len(),
+        1,
+        "unknown kinds are dropped"
+    );
+    assert_eq!(
+        request(
+            &app,
+            "POST",
+            "/v1/ai/document",
+            &token,
+            json!({"message_id":other,"filename":"x.pdf","text":"text"})
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
 
-    let classified = request(&app, "POST", "/v1/ai/classify", &token, json!({
+    let classified = request(
+        &app,
+        "POST",
+        "/v1/ai/classify",
+        &token,
+        json!({
         "labels":[{"id":"receipts","name":"Receipts","description":"Receipts and invoices"}],
-        "message_ids":[message]})).await;
+        "message_ids":[message]}),
+    )
+    .await;
     assert_eq!(classified.0, StatusCode::OK);
-    assert_eq!(classified.1["matches"][0]["label_ids"], json!(["receipts"]), "only labels the user described");
+    assert_eq!(
+        classified.1["matches"][0]["label_ids"],
+        json!(["receipts"]),
+        "only labels the user described"
+    );
 
-    let tasks = request(&app, "POST", "/v1/ai/tasks", &token, json!({"message_ids":[message]})).await;
+    let tasks = request(
+        &app,
+        "POST",
+        "/v1/ai/tasks",
+        &token,
+        json!({"message_ids":[message]}),
+    )
+    .await;
     assert_eq!(tasks.0, StatusCode::OK);
     let tasks = tasks.1["tasks"].as_array().unwrap().clone();
     assert_eq!(tasks.len(), 1, "tasks must come from the supplied messages");

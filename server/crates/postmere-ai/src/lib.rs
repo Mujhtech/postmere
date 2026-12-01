@@ -163,7 +163,10 @@ async fn update_settings(
     Json(input): Json<SettingsInput>,
 ) -> Result<Json<AiSettings>, AppError> {
     if input.style_guide.chars().count() > 1000
-        || input.learned_style.as_ref().is_some_and(|s| s.chars().count() > 1000)
+        || input
+            .learned_style
+            .as_ref()
+            .is_some_and(|s| s.chars().count() > 1000)
     {
         return Err(AppError::bad_request(
             "Style guidance must be 1,000 characters or fewer.",
@@ -194,7 +197,14 @@ async fn stored_preferences(
     .await?;
     tx.commit().await?;
     Ok(row
-        .map(|r| (r.get("enabled"), r.get("style_guide"), r.get("learned_style"), r.get("learned_at")))
+        .map(|r| {
+            (
+                r.get("enabled"),
+                r.get("style_guide"),
+                r.get("learned_style"),
+                r.get("learned_at"),
+            )
+        })
         .unwrap_or((false, String::new(), String::new(), None)))
 }
 /// Whether AI is on, and the writing style drafts should follow: the user's own
@@ -204,7 +214,9 @@ async fn preferences(state: &AppState, auth: &AuthContext) -> Result<(bool, Stri
     let combined = match (style.trim().is_empty(), learned.trim().is_empty()) {
         (_, true) => style,
         (true, false) => format!("Learned from the user's sent mail: {learned}"),
-        (false, false) => format!("{style}\nLearned from the user's sent mail (the guidance above wins): {learned}"),
+        (false, false) => format!(
+            "{style}\nLearned from the user's sent mail (the guidance above wins): {learned}"
+        ),
     };
     Ok((enabled, combined))
 }
