@@ -5,6 +5,15 @@
         <!-- Updated by script/release.sh. Each item is signed with the
              private EdDSA key that matches SUPublicEDKey in Info.plist. -->
         <item>
+            <title>1.2.0</title>
+            <pubDate>Tue, 01 Dec 2026 15:05:45 +0100</pubDate>
+            <link>https://github.com/Mujhtech/postmere</link>
+            <sparkle:version>154</sparkle:version>
+            <sparkle:shortVersionString>1.2.0</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>27.0</sparkle:minimumSystemVersion>
+            <enclosure url="https://github.com/Mujhtech/postmere/releases/download/v1.2.0/Postmere-1.2.0.zip" length="7927206" type="application/octet-stream" sparkle:edSignature="AsBQaHoM4O32eAXFXN2/HdaBQBkGEKFfMNJcbBSyvv6LKS4OYfWKwcpAe7WsaV3wfrvOd+QP7rlOJ8yE1JmnAw=="/>
+        </item>
+        <item>
             <title>1.1.0</title>
             <pubDate>Wed, 25 Nov 2026 17:41:55 +0100</pubDate>
             <link>https://github.com/Mujhtech/postmere</link>
