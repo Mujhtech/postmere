@@ -1095,6 +1095,8 @@ struct ReaderView: View {
             Button("Message Details") { runtime.openReaderPanel(.details) }.disabled(store.selectedMessageIDs.count > 1)
             Button("Find To-Dos…") { presentedSheet = .tasks(store.selectedConversation) }
                 .disabled(store.selectedMessageIDs.count > 1 || store.selectedMessage?.backendMessageID == nil)
+            Button("Save as PDF…") { if let message = store.selectedMessage { MailPrintDocument.saveAsPDF(message) } }
+                .disabled(store.selectedMessageIDs.count > 1)
             Button("Print…") { if let message = store.selectedMessage { MailPrintDocument.present(message) } }
                 .disabled(store.selectedMessageIDs.count > 1)
         }

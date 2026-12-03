@@ -3,7 +3,7 @@ set -euo pipefail
 
 suites=(mail_backend notifications composer attachment_types templates signatures
         backend_events backend_push
-        unsubscribe calendar sender_context sender_profile backend_client backend_session plugins links triage assistant_config ai_assist)
+        unsubscribe calendar sender_context sender_profile backend_client backend_session plugins links print triage assistant_config ai_assist)
 
 usage() {
     printf 'Usage: %s [suite ...]\nRun all native suites by default. Available suites:\n' "${0##*/}"
@@ -88,6 +88,10 @@ run_suite() {
         links)
             flags=(-swift-version 6 -parse-as-library)
             sources=(Support/MailLinkDetector.swift)
+            ;;
+        print)
+            flags=(-swift-version 6 -parse-as-library "${mac_target[@]}")
+            sources=("${mail_models[@]}" Support/MailPrintDocument.swift)
             ;;
         assistant_config)
             flags=(-swift-version 6 -parse-as-library)

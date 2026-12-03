@@ -36,6 +36,8 @@ struct MailCommands: Commands {
     private var canActOnMessage: Bool {
         canAccessWorkspace && focusedStore?.selectedMessage != nil && isComposerWindow != true
     }
+    /// Printing covers one message; with several selected it is unclear which.
+    private var canPrint: Bool { canActOnMessage && (store?.selectedMessageIDs.count ?? 0) <= 1 }
     private var canActOnConversation: Bool { canActOnMessage && (store?.selectedMessageIDs.count ?? 0) <= 1 && store?.selectedMessage?.mailbox != .outbox }
 
     var body: some Commands {
@@ -73,6 +75,13 @@ struct MailCommands: Commands {
         CommandGroup(after: .saveItem) {
             Button("Close Window") { NSApp.keyWindow?.performClose(nil) }
                 .keyboardShortcut("w")
+        }
+        CommandGroup(replacing: .printItem) {
+            Button("Save as PDF…") { if let message = store?.selectedMessage { MailPrintDocument.saveAsPDF(message) } }
+                .disabled(!canPrint)
+            Button("Print…") { if let message = store?.selectedMessage { MailPrintDocument.present(message) } }
+                .keyboardShortcut("p")
+                .disabled(!canPrint)
         }
         CommandMenu("Message") {
             Group {
@@ -123,9 +132,6 @@ struct MailCommands: Commands {
                     .disabled(!canActOnMessage || store?.selectedMessage?.mailbox != .trash)
                 Button("Undo Last Move") { store?.undoLastMove() }
                     .disabled(isComposerWindow == true || focusedStore == nil || store?.canUndoMove != true)
-                Button("Print…") { if let message = store?.selectedMessage { MailPrintDocument.present(message) } }
-                    .keyboardShortcut("p")
-                    .disabled(!canActOnMessage)
                 Divider()
                 Button(store?.selectedMessage?.isUnread == true ? "Mark as Read" : "Mark as Unread") {
                     if let store, let message = store.selectedMessage { store.setRead(message.isUnread, for: store.selectedMessageIDs.isEmpty ? [message.id] : store.selectedMessageIDs) }
